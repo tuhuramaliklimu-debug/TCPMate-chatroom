@@ -1,14 +1,29 @@
-# TCPMate: A TCP-Based Web Chatroom
+<div align="center">
 
-> **Connect. Chat. Stay Connected.**
+# 💬 TCPMate
 
-TCPMate is a real-time chatroom that runs in the web browser and works across phones and laptops
-on the same network. A single Python server (asyncio + `websockets` + SQLite) serves the web page
-and the live chat on **one TCP port**. The page is plain HTML, CSS and JavaScript, with no frameworks.
+**A real-time web chatroom over WebSocket on TCP, with TLS, voice calls and a 3D web UI.**
 
-It was built for a Computer Networking course, so every design choice is meant to be explainable:
-TCP connections, the HTTP → WebSocket upgrade, broadcast / unicast / multicast delivery, TLS,
-heartbeats, reconnection and offline delivery. Viva preparation notes are in [VIVA.md](VIVA.md).
+*Connect. Chat. Stay Connected.*
+
+A computer-networking course project. One Python asyncio server serves the page and the live chat
+on a single TCP port, stores everything in SQLite, and works across phones and laptops on the same Wi-Fi.
+Plain HTML, CSS and JavaScript on the client, with no frontend framework.
+
+![Python](https://img.shields.io/badge/Python-3-3776AB?logo=python&logoColor=white)
+![Transport](https://img.shields.io/badge/transport-WebSocket%20%2B%20TCP%20%2B%20TLS-aa88ff)
+![Database](https://img.shields.io/badge/storage-SQLite-003B57?logo=sqlite&logoColor=white)
+![WebRTC](https://img.shields.io/badge/calls-WebRTC-333333?logo=webrtc)
+![Three.js](https://img.shields.io/badge/UI-Three.js-000000?logo=threedotjs)
+![Tests](https://img.shields.io/badge/tests-smoke%20%2B%2010--user%20load-2ea44f)
+![License](https://img.shields.io/badge/license-MIT-blue)
+
+[Quick start](#2-quick-start) · [Features](#1-features) · [Architecture](#3-architecture) ·
+[How it works](#310-key-flows) · [Database](#38-data-model) · [Protocol](#6-message-protocol-json-over-websocket) · [Tests](#8-testing)
+
+</div>
+
+Viva preparation notes are in [VIVA.md](VIVA.md).
 
 | | |
 |---|---|
