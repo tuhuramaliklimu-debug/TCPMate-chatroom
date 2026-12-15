@@ -406,70 +406,113 @@ How the client works:
 
 **Connect and log in**
 
-```
- Browser                                     Server
-   │── TCP SYN / SYN-ACK / ACK ───────────────►│  (+ TLS handshake with HTTPS)
-   │── GET / ─────────────────────────────────►│  send_static(): index.html, app.js, ...
-   │── GET / + Upgrade: websocket ────────────►│
-   │◄──────────────── 101 Switching Protocols ─│  same TCP connection is now a WebSocket
-   │── {"type":"login", email, password} ─────►│  rate limit → authenticate() (scrypt in a thread)
-   │◄────────────── {"type":"welcome", token} ─│  only SHA-256(token) is stored
-   │◄──── users, groups, requests, blocked ... ─│  current state
-   │◄─────────── {"type":"history", messages} ─│  recent + offline messages, then pins
+```mermaid
+sequenceDiagram
+    participant B as Browser
+    participant S as server.py
+    participant D as DB worker + SQLite
+    B->>S: TCP handshake (SYN, SYN-ACK, ACK), then TLS handshake with HTTPS
+    B->>S: GET /
+    S-->>B: index.html, style.css, app.js (send_static)
+    B->>S: GET / with Upgrade: websocket
+    S-->>B: 101 Switching Protocols (same TCP connection is now a WebSocket)
+    B->>S: {"type":"login", email, password}
+    Note over S: rate limit, then authenticate()<br/>scrypt runs in a worker thread
+    S->>D: check password, save SHA-256 of the new token
+    S-->>B: {"type":"welcome", name, token}
+    S-->>B: users, groups, requests, blocked, archived
+    S->>D: load history
+    D-->>S: recent and offline messages
+    S-->>B: {"type":"history", messages}, then pins
 ```
 
 **Send a message (three delivery types)**
 
-```
- alice ── {"type":"private","to":"bob","text":"hi"} ──► server
-                     checks: logged in, rate, text 1-500, bob exists, not blocked
-                     id = last_id + 1 ; db_later(save) ; post()
- server ── {"type":"private","id":42,"sender":"alice",...} ──► bob   (if online)
-        └─────────────────────────────────────────────────────► alice (her own copy)
-
- public  (broadcast): to every logged-in socket
- private (unicast)  : to the receiver and the sender; stored for later if offline
- group   (multicast): to the members' sockets only
-```
-
-**Share a file**
-
-```
- browser ── {"type":"file_start", name, size, to} ──► server: size ≤ 5 MB? may post there?
- browser ◄──────────────────── {"type":"upload_ready"}
- browser ── binary 32 KB ── binary 32 KB ── ... ────► server appends; never more than announced
-                     last byte: type from magic bytes, save as uploads/<random id>,
-                     post a normal message with "file": {id, size, image, audio}
- others  ── GET /files/<id>?token=... ──────────────► 200 / 206 only if they may read that chat
+```mermaid
+sequenceDiagram
+    participant A as alice
+    participant S as server.py
+    participant D as SQLite
+    participant B as bob
+    A->>S: {"type":"private", "to":"bob", "text":"hi"}
+    Note over S: checks: logged in, rate limit, text 1-500,<br/>bob exists, not blocked
+    S->>S: id = last_id + 1
+    S->>D: save message (db_later)
+    S-->>B: {"type":"private", "id":42, "sender":"alice", ...} if online
+    S-->>A: same message (her own copy)
+    Note over S,B: public = broadcast to every logged-in socket<br/>private = unicast to receiver and sender, stored if offline<br/>group = multicast to the members' sockets only
 ```
 
-Voice messages use exactly this path: the page records with the microphone and uploads the recording as a file.
+**Share a file** (voice messages use exactly this path: the recording is uploaded as a file)
+
+```mermaid
+sequenceDiagram
+    participant A as Sender browser
+    participant S as server.py
+    participant O as Other browsers
+    A->>S: {"type":"file_start", name, size, to}
+    Note over S: size up to 5 MB?<br/>allowed to post in that chat?
+    S-->>A: {"type":"upload_ready"}
+    loop every 32 KB piece
+        A->>S: binary frame
+    end
+    Note over S: never more bytes than announced<br/>type from the first bytes (magic number)<br/>saved as uploads/random-id
+    S-->>A: normal message with "file": {id, size, image, audio}
+    S-->>O: same message
+    O->>S: GET /files/id?token=...
+    S-->>O: 200 or 206 (Range), only if they may read that chat, else 403
+```
 
 **Drop and reconnect**
 
-```
- Wi-Fi lost ─► no pong within 20 s after a ping ─► server closes, leave(): "bob left", last seen saved
- messages sent meanwhile ─► stored in SQLite
- Wi-Fi back ─► page reconnects ─► {"type":"resume", token} ─► welcome + history fills the gap
+```mermaid
+sequenceDiagram
+    participant B as bob's browser
+    participant S as server.py
+    participant D as SQLite
+    S->>B: ping (every 20 s)
+    Note over B: Wi-Fi lost, no pong
+    Note over S: no pong within 20 s: close<br/>leave(): "bob left", last seen saved
+    Note over S,D: messages sent meanwhile are stored
+    B->>S: Wi-Fi back: new TCP + WebSocket connection
+    B->>S: {"type":"resume", token}
+    S-->>B: {"type":"welcome"}
+    D-->>S: messages bob missed
+    S-->>B: {"type":"history"} fills the gap
 ```
 
-**Voice call (signalling through the server, audio peer-to-peer)**
+**Voice call** (signalling through the server, audio peer to peer)
 
-```
- alice                         server                          bob
-   │── call offer (SDP) ─────────►│── offer (sender: alice) ───────►│  rings
-   │◄────────── answer (SDP) ─────│◄─────────────── answer (SDP) ───│  accepts
-   │◄═══════════ audio: WebRTC over UDP, directly between the browsers ═══════════►│
-   │── hangup ───────────────────►│── hangup ──────────────────────►│
+```mermaid
+sequenceDiagram
+    participant A as alice
+    participant S as server.py
+    participant B as bob
+    A->>S: call offer (SDP)
+    S->>B: offer (sender: alice), bob's phone rings
+    B->>S: answer (SDP)
+    S->>A: answer
+    Note over A,B: audio: WebRTC over UDP, directly between the browsers (the server is not in the path)
+    A->>S: hangup
+    S->>B: hangup
 ```
 
 Group calls use a **mesh**: each newcomer sends an offer to every member already in the call.
 
-**Join a group (admin approval)**
+**Join a group** (admin approval)
 
-```
- bob ── group_join "cn" ──► server: store request ──► admin alice sees the request
- alice ── group_approve bob ──► server: add member, send the group's history to bob, update everyone
+```mermaid
+sequenceDiagram
+    participant B as bob
+    participant S as server.py
+    participant A as alice (admin)
+    participant G as group members
+    B->>S: {"type":"group_join", "group":"cn"}
+    S->>S: store the request (group_requests)
+    S-->>A: {"type":"requests"}: bob asked to join cn
+    A->>S: {"type":"group_approve", "group":"cn", "name":"bob"}
+    S-->>B: history of cn
+    S-->>G: updated groups list
 ```
 
 ---
