@@ -18,7 +18,7 @@ Plain HTML, CSS and JavaScript on the client, with no frontend framework.
 ![Tests](https://img.shields.io/badge/tests-smoke%20%2B%2010--user%20load-2ea44f)
 ![License](https://img.shields.io/badge/license-MIT-blue)
 
-[Quick start](#2-quick-start) · [Features](#1-features) · [Architecture](#3-architecture) ·
+[Quick start](#2-quick-start) · [Features](#1-features) · [Networking](#networking-features) · [Architecture](#3-architecture) ·
 [How it works](#310-key-flows) · [Database](#38-data-model) · [Protocol](#6-message-protocol-json-over-websocket) · [Tests](#8-testing)
 
 </div>
@@ -39,6 +39,7 @@ Viva preparation notes are in [VIVA.md](VIVA.md).
 ## Contents
 
 1. [Features](#1-features)
+   - [Networking features](#networking-features)
 2. [Quick start](#2-quick-start)
 3. [Architecture](#3-architecture)
    - [3.1 System overview](#31-system-overview)
@@ -76,6 +77,40 @@ Viva preparation notes are in [VIVA.md](VIVA.md).
 | **Reliability** | Heartbeat (ping/pong), auto-reconnect with a session token, offline messages, chat history |
 | **Security** | HTTPS / WSS (TLS), server-side checks on every request, size and rate limits |
 | **Interface** | Three columns (chats, messages, members/info), works on phones, three themes, 3D animated background, welcome page with logo |
+
+---
+
+## Networking features
+
+Every networking concept the project uses, how TCPMate applies it, and where to find it in the code.
+
+| # | Concept | How TCPMate uses it | Where in the code |
+|---|---|---|---|
+| 1 | **Client–server model** | Every browser talks only to the server; the server checks, stores and forwards every message | `server.py` → `handler()` |
+| 2 | **TCP** (transport layer) | One long-lived TCP connection per browser, port 8765: reliable, ordered, full-duplex | `main()` → `websockets.serve(...)` |
+| 3 | **Sockets** | Each connection is a socket the server keeps open; `clients` maps each socket to a user | `clients`, `chat_sockets()` |
+| 4 | **HTTP** | The same port serves the page files and file downloads with plain HTTP GET | `process_request()`, `send_static()` |
+| 5 | **HTTP → WebSocket upgrade** | The browser sends `Upgrade: websocket`; the server answers `101 Switching Protocols` and the TCP connection becomes a WebSocket | `process_request()` (lets the upgrade through), `app.js` → `connect()` |
+| 6 | **WebSocket frames** | Text frames carry JSON messages; binary frames carry file data; control frames carry ping/pong | `handler()` |
+| 7 | **Application protocol** | Own JSON protocol with a `type` field for each message kind (see [Message protocol](#6-message-protocol-json-over-websocket)) | `command()` |
+| 8 | **Broadcast** | Public messages go to every logged-in socket | `receivers()` → all `clients`, then `post()` |
+| 9 | **Unicast** | Private messages go only to the receiver and the sender | `receivers()` → `find_socket(target)` + sender |
+| 10 | **Multicast** | Group messages go only to the group members' sockets | `receivers()` → members of `groups[target]` |
+| 11 | **Heartbeat (ping/pong)** | The server pings every 20 s; no pong within 20 s means the connection is dead and is closed | `main()` → `ping_interval=20, ping_timeout=20` |
+| 12 | **Auto-reconnect with back-off** | After a drop the page retries after 1, 2, 4, 8, then 15 s, and waits for the `online` event when there is no network | `app.js` → `connect()` |
+| 13 | **Session resume** | After reconnecting, the page sends its token (`resume`) instead of the password; the server sends the missed messages | `authenticate()`, `send_history()` |
+| 14 | **Store-and-forward (offline delivery)** | Every message is saved in SQLite; offline users get it at their next login | `post()`, `send_history()` |
+| 15 | **Fragmentation (chunking)** | Files are split into 32 KB binary frames and joined again on the server | `app.js` → `sendFile()`, `finish_upload()` |
+| 16 | **Flow control (back-pressure)** | The uploader waits while more than 1 MB is still queued in the browser; `broadcast()` never waits for a slow receiver | `app.js` → `sendFile()`, `websockets.broadcast()` |
+| 17 | **Rate limiting** | At most 5 requests per 5 s per connection; typing max 1 per second | `handler()` → `RATE_COUNT`, `RATE_WINDOW`, `TYPING_GAP` |
+| 18 | **Message size limits** | JSON frames up to 16 KB, any frame up to 64 KB, files up to 5 MB | `MAX_JSON`, `MAX_FRAME`, `MAX_FILE` |
+| 19 | **HTTP Range requests** | File downloads support `Range: bytes=...` → `206 Partial Content` (or `416`), so audio players can seek | `send_file()` |
+| 20 | **TLS encryption (HTTPS / WSS)** | With a certificate, all traffic (page, chat, files) is encrypted with TLS 1.2 or newer | `tls_context()`, `make_cert.py` |
+| 21 | **Signalling** | For voice calls the server only relays offer / answer / hangup messages (SDP) between the two browsers | `relay_call()` |
+| 22 | **Peer-to-peer over UDP (WebRTC)** | Call audio goes directly between the browsers over UDP, not through the server | `app.js` → `RTCPeerConnection` |
+| 23 | **Mesh topology** | In a group call every two people have their own WebRTC connection | `app.js` → group voice calls |
+| 24 | **Presence** | The server tracks who is online and when they left, and tells everyone on each change | `send_users()`, `leave()` |
+| 25 | **LAN addressing and NAT** | The server listens on `0.0.0.0` (all interfaces); devices reach it by the PC's private IP. The router's NAT is why it is LAN only | `HOST`, `PORT`; [Known limitations](#11-known-limitations) |
 
 ---
 
