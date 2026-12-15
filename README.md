@@ -268,6 +268,40 @@ flowchart TD
 
 ### 3.6 Concurrency model
 
+```mermaid
+flowchart LR
+    C1["📱 Client 1"] <--> H1
+    C2["💻 Client 2"] <--> H2
+    C3["📱 Client N"] <--> H3
+
+    subgraph LOOP["Main thread: one asyncio event loop, no locks"]
+        H1["handler() coroutine<br/>connection 1"]
+        H2["handler() coroutine<br/>connection 2"]
+        H3["handler() coroutine<br/>connection N"]
+        BC["broadcast()<br/>queues frames, never waits"]
+        SP["spawn()<br/>fire-and-forget tasks<br/>history, closing old connections"]
+        Q[["db_jobs queue<br/>jobs in order"]]
+        DW["db_worker()<br/>one job at a time"]
+    end
+
+    subgraph THREADS["Worker threads: asyncio.to_thread"]
+        SQL["SQLite queries<br/>database.py"]
+        SCR["scrypt password hashing"]
+        DISK["reading and writing<br/>uploaded files"]
+    end
+
+    H1 & H2 & H3 -- "db_later(job)" --> Q
+    Q --> DW
+    DW -- "await" --> SQL
+    SQL --> DB[("tcpmate.db")]
+    H1 & H2 & H3 -. "await" .-> SCR
+    H1 & H2 & H3 -. "await" .-> DISK
+    DISK --> UP[("uploads/")]
+    H1 & H2 & H3 --> BC
+    H1 & H2 & H3 --> SP
+    BC -- "frames to every receiver" --> C1 & C2 & C3
+```
+
 - **One process, one event loop.** The asyncio loop runs one `handler()` coroutine per connection.
   While one client waits for data, the loop serves the others. No thread per client, no locks.
 - **The database never blocks the loop.** Every SQLite call goes through `db_later()` into one queue.
