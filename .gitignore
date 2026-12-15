@@ -1,0 +1,10 @@
+# private: TLS key and certificate (made by make_cert.py)
+backend/cert.pem
+backend/key.pem
+
+# user data: accounts, password hashes, messages, shared files
+backend/tcpmate.db*
+backend/uploads/
+
+__pycache__/
+*.pyc
