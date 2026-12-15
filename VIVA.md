@@ -59,7 +59,7 @@ and **Phase 3 (private chat + groups)**, which is in section 11 at the end.
 | `send_static()` | Normal GET → send a file; Upgrade request → return `None` so the handshake continues | Whitelist `STATIC` means `/../backend/server.py` gets **404** (no path traversal) |
 | `clients = {}` | Maps each open WebSocket to its username | Used for the online list and for broadcasting |
 | `clean_email()` | Email must look like `name@domain.tld`, max 254 chars | Server-side validation; never trust the client |
-| `clean_name()` | Nickname (and group name): 1–20 letters, digits, `_` | Safe to show and to use as a message address |
+| `clean_name()` | Nickname: 1–20 letters, digits, `_` (group names use `clean_group()`: any 1–20 characters except `*` and `|`) | Safe to show and to use as a message address |
 | `handler(ws)` | One coroutine per connection; `async for raw in ws` reads messages until the TCP connection closes | asyncio lets one thread serve many sockets |
 | Rate limit (`sent` list) | Max 5 requests per 5 s per connection | Stops spam and slows password guessing |
 | `register` / `login` branch | Validate → hash in a thread → check not already online → add to `clients` | `asyncio.to_thread` keeps the event loop free |
@@ -297,7 +297,7 @@ to the right sockets. Real IP multicast is a different, network-level mechanism.
 
 ### Server checks (never trust the client)
 - Private: text valid, receiver online, not yourself. `sender` and `to` are filled in **by the server**.
-- Groups: name 1–20 letters/digits/`_`, lowercased (`CN` = `cn`), max 50 groups.
+- Groups: name any 1–20 characters except `*` and `|`, lowercased (`CN` = `cn`), max 50 groups.
 - `group_msg` and `group_leave` need **membership**, checked on the server. Hiding the group in the dropdown is only a convenience; a hand-written client could still try, and the server refuses.
 - Joining twice is harmless (a Python `set`). The last member leaving deletes the group.
 
@@ -454,7 +454,7 @@ page                                  server
 
 | Part | Why |
 |---|---|
-| Binary frames, not base64 in JSON | Base64 is 33% bigger and the 4 KB JSON limit stays small. WebSocket has a binary frame type made for this |
+| Binary frames, not base64 in JSON | Base64 is 33% bigger and the 16 KB JSON limit stays small. WebSocket has a binary frame type made for this |
 | 32 KB chunks | The browser and server never hold one huge frame; the progress bar moves; the server keeps `max_size` at 64 KB |
 | Size announced first | The server knows when the file is complete and refuses a file over 5 MB **before** any byte is sent; it still counts the bytes (never trust the client) |
 | Random id on disk | `secrets.token_urlsafe(16)`: a name like `../../server.py` can never become a path; ids can't be guessed |
@@ -464,7 +464,7 @@ page                                  server
 | Not blocking the loop | The file is written and read with `asyncio.to_thread` |
 
 **Q32. Why not put the file in the JSON message as base64?**
-Base64 makes it a third bigger, and the server would need a big text frame limit, which lets anyone send huge JSON. Binary frames keep JSON small (4 KB) and the file limit separate (5 MB, counted by the server).
+Base64 makes it a third bigger, and the server would need a big text frame limit, which lets anyone send huge JSON. Binary frames keep JSON small (16 KB) and the file limit separate (5 MB, counted by the server).
 
 **Q33. A modified client announces 10 KB and sends 6 MB. What happens?**
 As soon as the buffer passes 10 KB the server drops the upload and answers "File is bigger than announced". Nothing is saved. Each frame is also limited to 64 KB, so one frame can't be huge either.
@@ -495,7 +495,8 @@ If the page only hid them, Bob's messages would still travel to Alice's device (
 
 ### Reactions and pinned messages
 - **Reaction:** `{"type":"react","id":42,"emoji":"👍"}`. The server loads message 42, checks the user may read it (`can_read`: public, sender/receiver, or group member), toggles the row in `reactions (msg_id, nickname, emoji)` and sends the new counts to everyone who sees that chat. History messages carry their `reactions`.
-- **Pin:** one per group, in `pins (grp, msg_id)`. Only members may pin, and only a message of that group. Members get `{"type":"pinned"}` live, after login and after joining.
+- **Pin a message:** one per chat (Everyone, a private chat or a group), in `pins (grp, msg_id)`. The key is the group name, `*public`, or `@alice|bob` for a private chat (the two names sorted, so both people share it; `*` and `|` cannot be in group names, so keys never clash). Only someone who may read the chat may pin, and the server checks the message really belongs to that chat. Everyone in the chat gets `{"type":"pinned"}` live, after login and after joining.
+- **Pin a chat to the top:** a personal choice (like WhatsApp), so it is not sent to the server: the list of pinned chats is kept in the browser (`localStorage`). Pinned chats come first in the chat list with a 📌.
 
 **Q38. Why does the client send the message id and not the message text when reacting?**
 Ids are unique and chosen by the server; texts are not ("ok" can appear 50 times). The id is a small number, and the server can look it up and check permissions. Never trust the client: the server checks the id exists and that this user may see it.
@@ -508,7 +509,7 @@ Ids are unique and chosen by the server; texts are not ("ok" can appear 50 times
 | Delete for me | Any message you can see: a row in `hidden (nickname, msg_id)`. History skips it for you only |
 | Clear chat | All messages of one chat go into `hidden` for you (one `INSERT ... SELECT`) |
 | Last seen | `users.seen_at` is set when a user's connection closes; the `users` message carries the times |
-| Search all chats | In the page, over the messages it already has (up to 500 per chat): no server work |
+| Search chats | In the page, over the messages it already has (up to 500 per chat), only in the selected tab (All / Unread / Groups): no server work |
 | Change password | Needs the current password (scrypt check, constant-time compare). A new salt is made; all other sessions are deleted |
 | Profile picture | Same binary upload as files, `to: "avatar"`, max 1 MB, must be a real image (magic bytes). Stored in `users.avatar`; any logged-in user may download it |
 
@@ -568,7 +569,7 @@ Browsers only allow the microphone (and camera) on a **secure context**: `https:
 No. It is recorded first, then sent as one file over TCP, so it is reliable and can be played later or delivered to offline users. A live voice call would need low delay and would accept lost packets: that is WebRTC over **UDP**, a different design.
 
 **Q48. Why not send the audio as base64 inside JSON?**
-Base64 makes it 33% bigger and would break the 4 KB JSON limit. Binary WebSocket frames carry the raw bytes.
+Base64 makes it 33% bigger and would break the 16 KB JSON limit. Binary WebSocket frames carry the raw bytes.
 
 
 **Q49. How do unread counts survive a refresh?**
