@@ -240,21 +240,30 @@ everywhere, so user text never becomes SQL.
 
 Every frame from a client goes through the same steps in `handler()`:
 
-```
- frame arrives on the TCP connection
-   │
-   ├─ binary? ── no upload announced ──────────────► ignore
-   │            │ more bytes than announced ────────► drop upload, error
-   │            └ last byte arrived ────────────────► finish_upload(): save, post message
-   │
-   ├─ text > 16 KB? ────────────────────────────────► close connection (1009)
-   ├─ parse JSON
-   ├─ "typing"? ── max 1 per second, extras dropped ► relay to that chat, no reply
-   ├─ call answer / hangup? ────────────────────────► relay (no rate limit: a call must be able to end)
-   ├─ rate limit: more than 5 in 5 s? ──────────────► "Slow down" error
-   ├─ not logged in? ── register / login / resume ──► authenticate(), welcome + history
-   └─ logged in ──────── validate, check permission ► command(): update state,
-                                                       db_later(save), broadcast(...)
+```mermaid
+flowchart TD
+    F(["Frame arrives on the TCP connection"]) --> BIN{"Binary frame?"}
+
+    BIN -- yes --> UP{"Upload announced?"}
+    UP -- no --> IGN["Ignore"]
+    UP -- yes --> MORE{"More bytes than announced?"}
+    MORE -- yes --> DROP["Drop upload, send error"]
+    MORE -- no --> LAST{"Last byte arrived?"}
+    LAST -- no --> WAIT["Keep the piece, wait for more"]
+    LAST -- yes --> FIN["finish_upload()<br/>save file, post message"]
+
+    BIN -- no --> BIG{"Text over 16 KB?"}
+    BIG -- yes --> CLOSE["Close connection (code 1009)"]
+    BIG -- no --> PARSE["Parse JSON"]
+    PARSE --> TYP{"typing?"}
+    TYP -- yes --> TRELAY["Max 1 per second, extras dropped<br/>relay to that chat, no reply"]
+    TYP -- no --> CALL{"Call answer or hangup?"}
+    CALL -- yes --> CRELAY["Relay without rate limit<br/>a call must always be able to end"]
+    CALL -- no --> RATE{"More than 5 requests in 5 s?"}
+    RATE -- yes --> SLOW["Error: Slow down"]
+    RATE -- no --> AUTH{"Logged in?"}
+    AUTH -- no --> LOGIN["register / login / resume<br/>authenticate(), welcome + history"]
+    AUTH -- yes --> CMD["Validate, check permission<br/>command(): update state,<br/>db_later(save), broadcast()"]
 ```
 
 ### 3.6 Concurrency model
