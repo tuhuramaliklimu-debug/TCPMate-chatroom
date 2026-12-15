@@ -1,0 +1,230 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <!-- width=device-width: phones use their real width instead of pretending to be a 980px desktop -->
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>TCPMate</title>
+  <!-- the logo as the tab icon (an SVG written into the link itself: no extra file to serve) -->
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Cpath d='M40 6h12a9 9 0 0 1 9 9v6a9 9 0 0 1-9 9h-1l1 6-7-6h-5a9 9 0 0 1-9-9v-6a9 9 0 0 1 9-9z' fill='%234a9a72'/%3E %3Ccircle cx='40.5' cy='18' r='1.9' fill='%23fff'/%3E%3Ccircle cx='46' cy='18' r='1.9' fill='%23fff'/%3E%3Ccircle cx='51.5' cy='18' r='1.9' fill='%23fff'/%3E %3Cpath d='M18 18h16a14 14 0 0 1 14 14v4a14 14 0 0 1-14 14H22l-11 8 2-9.5A14 14 0 0 1 4 36v-4a14 14 0 0 1 14-14z' fill='%23fff' stroke='%23357d5a' stroke-width='3' stroke-linejoin='round'/%3E %3Ccircle cx='18' cy='33' r='3.2' fill='%231f2937'/%3E%3Ccircle cx='34' cy='33' r='3.2' fill='%231f2937'/%3E %3Ccircle cx='19.2' cy='31.8' r='1.1' fill='%23fff'/%3E%3Ccircle cx='35.2' cy='31.8' r='1.1' fill='%23fff'/%3E %3Cellipse cx='12.5' cy='39.5' rx='3.2' ry='2' fill='%23f9a8c0'/%3E%3Cellipse cx='39.5' cy='39.5' rx='3.2' ry='2' fill='%23f9a8c0'/%3E %3Cpath d='M22.5 38.5q3.5 3.5 7 0' fill='none' stroke='%231f2937' stroke-width='2.2' stroke-linecap='round'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="style.css">
+  <!-- set the saved theme before anything is drawn, so the page never flashes the wrong colours -->
+  <script>
+    {   // a block, so "saved" does not become a global variable
+      let saved = "green";
+      try { saved = localStorage.getItem("theme"); } catch {}   // storage can be blocked in private mode
+      // no choice saved yet: follow the device (dark mode on the phone/PC -> Midnight)
+      if (!saved && matchMedia("(prefers-color-scheme: dark)").matches) saved = "dark";
+      document.documentElement.dataset.theme = ["pink", "dark"].includes(saved) ? saved : "green";
+    }
+  </script>
+</head>
+<body>
+  <!-- the logo, drawn once and reused with <use href="#logo">: a smiling chat bubble and a "typing…" bubble -->
+  <svg width="0" height="0" style="position: absolute" aria-hidden="true">
+    <symbol id="logo" viewBox="0 0 64 64">
+      <path d="M40 6h12a9 9 0 0 1 9 9v6a9 9 0 0 1-9 9h-1l1 6-7-6h-5a9 9 0 0 1-9-9v-6a9 9 0 0 1 9-9z" style="fill: var(--accent)"/>
+      <circle cx="40.5" cy="18" r="1.9" fill="#fff"/><circle cx="46" cy="18" r="1.9" fill="#fff"/><circle cx="51.5" cy="18" r="1.9" fill="#fff"/>
+      <path d="M18 18h16a14 14 0 0 1 14 14v4a14 14 0 0 1-14 14H22l-11 8 2-9.5A14 14 0 0 1 4 36v-4a14 14 0 0 1 14-14z" fill="#fff" style="stroke: var(--accent-dark)" stroke-width="3" stroke-linejoin="round"/>
+      <circle cx="18" cy="33" r="3.2" fill="#1f2937"/><circle cx="34" cy="33" r="3.2" fill="#1f2937"/>
+      <circle cx="19.2" cy="31.8" r="1.1" fill="#fff"/><circle cx="35.2" cy="31.8" r="1.1" fill="#fff"/>
+      <ellipse cx="12.5" cy="39.5" rx="3.2" ry="2" fill="#f9a8c0"/><ellipse cx="39.5" cy="39.5" rx="3.2" ry="2" fill="#f9a8c0"/>
+      <path d="M22.5 38.5q3.5 3.5 7 0" fill="none" stroke="#1f2937" stroke-width="2.2" stroke-linecap="round"/>
+    </symbol>
+  </svg>
+  <!-- moving background: bg3d.js puts a 3D (WebGL) canvas in here.
+       The CSS shapes below are the fallback if WebGL is not available. -->
+  <div id="scene" aria-hidden="true">
+    <span class="ball b1"></span><span class="ball b2"></span><span class="ball b3"></span>
+    <span class="ball b4"></span><span class="ball b5"></span><span class="ball b6"></span>
+    <span class="ring r1"></span><span class="ring r2"></span>
+    <span class="pill p1"></span><span class="pill p2"></span><span class="pill p3"></span>
+  </div>
+
+  <header class="glass">
+    <h1><svg class="logo" aria-hidden="true"><use href="#logo"></use></svg>TCPMate</h1>
+    <div id="theme-switch" role="group" aria-label="Colour theme">
+      <button type="button" data-theme="green" aria-pressed="true">🌿 <span class="label">Mint</span></button>
+      <button type="button" data-theme="pink" aria-pressed="false">🌸 <span class="label">Pink</span></button>
+      <button type="button" data-theme="dark" aria-pressed="false">🌙 <span class="label">Midnight</span></button>
+    </div>
+    <span id="status" class="connecting" role="status">connecting…</span>
+    <button id="profile-btn" type="button" class="secondary" hidden>Profile</button>
+    <button id="logout" type="button" class="secondary" hidden>Log out</button>
+  </header>
+
+  <!-- two forms, one shown at a time: log in, or sign up (create an account) -->
+  <div id="auth">
+    <form id="login-form" class="auth-card glass">
+      <svg class="logo" aria-hidden="true"><use href="#logo"></use></svg>
+      <h2>Welcome back</h2>
+      <p class="auth-sub">Log in to TCPMate</p>
+      <label for="login-email">Email</label>
+      <input id="login-email" type="email" maxlength="254" autocomplete="username" required>
+      <label for="login-password">Password</label>
+      <input id="login-password" type="password" minlength="8" maxlength="64" autocomplete="current-password" required>
+      <button>Log in</button>
+      <p class="auth-switch">New here? <button type="button" class="link" data-show="signup-form">Create an account</button></p>
+    </form>
+
+    <form id="signup-form" class="auth-card glass" hidden>
+      <svg class="logo" aria-hidden="true"><use href="#logo"></use></svg>
+      <h2>Create your account</h2>
+      <p class="auth-sub">Join the chat in a few seconds</p>
+      <label for="signup-email">Email</label>
+      <input id="signup-email" type="email" maxlength="254" autocomplete="email" required>
+      <label for="signup-nickname">Nickname <small>(1-20 letters, digits or _)</small></label>
+      <input id="signup-nickname" maxlength="20" autocomplete="nickname" required>
+      <label for="signup-password">Password <small>(at least 8 characters)</small></label>
+      <input id="signup-password" type="password" minlength="8" maxlength="64" autocomplete="new-password" required>
+      <label for="signup-confirm">Confirm password</label>
+      <input id="signup-confirm" type="password" minlength="8" maxlength="64" autocomplete="new-password" required>
+      <button>Sign up</button>
+      <p class="auth-switch">Already have an account? <button type="button" class="link" data-show="login-form">Log in</button></p>
+    </form>
+  </div>
+
+  <!-- shown once, right after logging in or registering -->
+  <section id="welcome" class="glass" aria-labelledby="welcome-title" hidden>
+    <svg class="logo" aria-hidden="true"><use href="#logo"></use></svg>
+    <h2 id="welcome-title">Welcome!</h2>
+    <p class="tagline">Connect. Chat. Stay Connected.</p>
+    <p id="welcome-link"></p>
+    <button id="welcome-go" type="button">Start chatting</button>
+  </section>
+
+  <main id="chat" hidden>
+    <!-- column 1: chats and groups -->
+    <aside id="side" class="glass" aria-label="Chats and groups">
+      <h2>Chats <span id="chat-count"></span></h2>
+      <input id="global-search" type="search" placeholder="Search chats" autocomplete="off" aria-label="Search the chats of the selected tab">
+      <div id="chat-filter" role="group" aria-label="Show chats">
+        <button type="button" data-filter="all" aria-pressed="true">All</button>
+        <button type="button" data-filter="unread" aria-pressed="false">Unread</button>
+        <button type="button" data-filter="groups" aria-pressed="false">Groups</button>
+        <button type="button" data-filter="archived" aria-pressed="false">Archived</button>
+      </div>
+      <ul id="chats"></ul>
+      <h2 id="other-title" hidden>Other groups</h2>
+      <ul id="other-groups"></ul>
+      <form id="group-form">
+        <label for="group-name" class="hidden-label">New group name</label>
+        <input id="group-name" maxlength="20" placeholder="new group" autocomplete="off" required>
+        <button>Create</button>
+      </form>
+    </aside>
+
+    <!-- column 2: messages of the open chat -->
+    <section id="room" class="glass no-chat" aria-label="Messages">
+      <!-- shown while no chat is open -->
+      <div id="no-chat">
+        <svg class="logo" aria-hidden="true"><use href="#logo"></use></svg>
+        <h2>Pick a chat</h2>
+        <p>Choose Everyone, a group or a person to start chatting.</p>
+        <button id="no-chat-open" type="button">Show chats</button>
+      </div>
+      <div id="room-head">
+        <button id="menu" type="button" class="icon" aria-label="Show chats" aria-controls="side" aria-expanded="false">☰</button>
+        <!-- click: a person's profile, or the info of a group / Everyone -->
+        <button id="room-who" type="button" title="Show profile and info">
+          <span id="room-avatar"></span>
+          <span id="room-title-box">
+            <span id="room-title">Everyone</span>
+            <span id="room-sub"></span>
+          </span>
+        </button>
+        <label for="search" class="hidden-label">Search messages in this chat</label>
+        <input id="search" type="search" placeholder="Search" autocomplete="off">
+        <button id="call-btn" type="button" class="icon" aria-label="Voice call" title="Voice call" hidden>📞</button>
+        <button id="info-btn" type="button" class="icon" aria-label="Show members and info" aria-controls="info" aria-expanded="false">ⓘ</button>
+      </div>
+      <div id="pin-bar" hidden>
+        <button id="pin-jump" type="button" title="Show the pinned message"></button>
+        <button id="unpin" type="button" class="icon" aria-label="Unpin">✕</button>
+      </div>
+      <ul id="messages" aria-live="polite"></ul>
+      <p id="typing" aria-live="polite"></p>
+      <div id="emoji-panel" hidden></div>
+      <div id="upload-bar" hidden>
+        <span id="upload-text"></span>
+        <progress id="upload-progress" max="1" value="0"></progress>
+      </div>
+      <div id="rec-bar" hidden>
+        <span class="rec-dot" aria-hidden="true"></span>
+        <span id="rec-time" role="status">Recording 0:00</span>
+        <button id="rec-cancel" type="button" class="secondary">Cancel</button>
+        <button id="rec-send" type="button">Send</button>
+      </div>
+      <div id="edit-bar" hidden>
+        <span id="edit-text"></span>
+        <button id="edit-cancel" type="button" class="icon" aria-label="Cancel editing">✕</button>
+      </div>
+      <form id="send-form">
+        <button id="emoji-btn" type="button" class="icon" aria-label="Emoji" aria-controls="emoji-panel" aria-expanded="false">😊</button>
+        <button id="file-btn" type="button" class="icon" aria-label="Send a file (max 5 MB)" title="Send a file (max 5 MB)">📎</button>
+        <input id="file-input" type="file" hidden>
+        <button id="mic-btn" type="button" class="icon" aria-label="Record a voice message" title="Record a voice message (max 2 min)">🎤</button>
+        <label for="text" class="hidden-label">Message</label>
+        <input id="text" maxlength="500" autocomplete="off" placeholder="Message" required>
+        <button>Send</button>
+      </form>
+    </section>
+
+    <!-- column 3: members and info about the open chat -->
+    <aside id="info" class="glass" aria-label="Members and info"></aside>
+  </main>
+
+  <dialog id="profile-dialog" aria-labelledby="profile-title">
+    <h2 id="profile-title">Your profile</h2>
+    <div id="profile-avatar"></div>
+    <div class="row">
+      <button id="avatar-btn" type="button" class="secondary">Change picture</button>
+      <button id="avatar-remove" type="button" class="secondary">Remove</button>
+    </div>
+    <input id="avatar-input" type="file" accept="image/png,image/jpeg,image/gif,image/webp" hidden>
+    <form id="pass-form">
+      <h3>Change password</h3>
+      <label for="old-pass">Current password</label>
+      <input id="old-pass" type="password" autocomplete="current-password" maxlength="64" required>
+      <label for="new-pass">New password (8-64 characters)</label>
+      <input id="new-pass" type="password" autocomplete="new-password" minlength="8" maxlength="64" required>
+      <button>Change password</button>
+    </form>
+    <p id="profile-note" role="status"></p>
+    <button id="profile-close" type="button" class="secondary">Close</button>
+  </dialog>
+
+  <!-- voice call: shown on top of every screen while calling, ringing or talking -->
+  <div id="call-bar" class="glass" hidden>
+    <span id="call-text" role="status"></span>
+    <button id="call-accept" type="button">Accept</button>
+    <button id="call-end" type="button" class="hangup">Hang up</button>
+  </div>
+
+  <!-- someone else's profile: opened by clicking their name or picture -->
+  <dialog id="user-dialog" aria-labelledby="user-name">
+    <div id="user-avatar"></div>
+    <h2 id="user-name"></h2>
+    <p id="user-presence"></p>
+    <p id="user-groups"></p>
+    <div class="row">
+      <button id="user-message" type="button">Message</button>
+      <button id="user-call" type="button" class="secondary">📞 Call</button>
+      <button id="user-block" type="button" class="secondary"></button>
+    </div>
+    <div id="user-chat"></div>
+    <button id="user-close" type="button" class="secondary">Close</button>
+  </dialog>
+
+  <p id="error" role="alert"></p>
+  <script src="app.js"></script>
+  <!-- import map: tells the browser where "three" is. The files come from our own server, so it works without internet -->
+  <script type="importmap">
+    { "imports": {
+        "three": "/vendor/three.module.min.js",
+        "three/addons/environments/RoomEnvironment.js": "/vendor/RoomEnvironment.js"
+    } }
+  </script>
+  <script type="module" src="bg3d.js"></script>
+</body>
+</html>
