@@ -121,28 +121,34 @@ server. Messages never go directly from one phone to another: the server receive
 stores it and forwards it to the right sockets. The only exception is voice-call audio, which flows
 directly between browsers once the server has helped them connect.
 
-```
- Same LAN (Wi-Fi or a phone hotspot)
+```mermaid
+flowchart TB
+    subgraph LAN["Same LAN: Wi-Fi or a phone hotspot"]
+        A["📱 Phone browser<br/>app.js"]
+        B["💻 Laptop browser<br/>app.js"]
+        C["📱 Phone browser<br/>app.js"]
+    end
 
- ┌───────────────┐      ┌───────────────┐      ┌───────────────┐
- │  Phone        │      │  Laptop       │      │  Phone        │
- │  browser      │      │  browser      │      │  browser      │
- │  (app.js)     │      │  (app.js)     │      │  (app.js)     │
- └──────┬────────┘      └──────┬────────┘      └──────┬────────┘
-        │ TCP :8765            │ TCP :8765            │ TCP :8765
-        │ HTTP(S) + WebSocket  │                      │
-        └──────────────┬───────┴──────────────────────┘
-                       ▼
-        ┌──────────────────────────────────────────┐
-        │  server.py   (one asyncio process)       │
-        │  ├─ HTTP: page files, /files/<id>        │
-        │  ├─ WebSocket: chat, uploads, signalling │
-        │  ├─ in-memory state (online users, ...)  │
-        │  └─ DB worker thread ──► tcpmate.db      │
-        │                          uploads/<id>    │
-        └──────────────────────────────────────────┘
+    subgraph SRV["server.py: one asyncio process, port 8765"]
+        H["HTTP<br/>page files, /files/id"]
+        W["WebSocket<br/>chat, uploads, call signalling"]
+        M["In-memory state<br/>online users, groups, sessions"]
+        Q["DB worker thread<br/>one ordered job queue"]
+    end
 
-  Voice call audio (WebRTC, UDP):  browser ◄──────────────► browser
+    DB[("tcpmate.db<br/>SQLite")]
+    UP[("uploads/<br/>shared files")]
+
+    A -- "TCP + TLS<br/>HTTP(S) and WebSocket" --> SRV
+    B -- "TCP + TLS" --> SRV
+    C -- "TCP + TLS" --> SRV
+    H --- M
+    W --- M
+    W --> Q
+    Q --> DB
+    W --> UP
+    H --> UP
+    A <-. "voice call audio<br/>WebRTC over UDP, peer to peer" .-> B
 ```
 
 ### 3.2 Protocol stack
@@ -272,22 +278,84 @@ On start-up, `main()` loads all of these from SQLite before opening the port.
 
 ### 3.8 Data model
 
-```
- users                              messages
-   email (PK, NOCASE)                 id (PK, chosen by the server)
-   nickname (UNIQUE, NOCASE) ◄─────── sender / target
-   salt, hash                         kind: chat | private | group
-   last_seen, seen_at, avatar         text, time
-                                      file_id, file_size, file_type
- sessions                             edited, deleted
-   token_hash (PK), nickname, expiry     ▲           ▲          ▲
-                                         │ msg_id    │ msg_id   │ msg_id
- group_members (grp, nickname)       reactions     pins       hidden
- group_admins  (grp → admin)         (msg, user,   (chat key  (user, msg)
- group_requests (grp, nickname)       emoji)        → msg)
+The links below are logical: tables refer to users by nickname and to messages by id
+(SQLite foreign keys are not declared).
 
- blocks   (blocker, blocked)
- archived (nickname, chat)
+```mermaid
+erDiagram
+    users {
+        TEXT email PK "case ignored"
+        TEXT nickname UK "case ignored"
+        BLOB salt
+        BLOB hash "scrypt"
+        INTEGER last_seen "newest message id seen"
+        REAL seen_at "last online time"
+        TEXT avatar "file id or NULL"
+    }
+    messages {
+        INTEGER id PK "chosen by the server"
+        TEXT kind "chat, private or group"
+        TEXT sender FK
+        TEXT target "receiver or group, NULL = public"
+        TEXT text
+        REAL time
+        TEXT file_id "uploads file, or NULL"
+        INTEGER file_size
+        TEXT file_type
+        INTEGER edited
+        INTEGER deleted
+    }
+    sessions {
+        TEXT token_hash PK "SHA-256 of the token"
+        TEXT nickname FK
+        REAL expiry
+    }
+    group_members {
+        TEXT grp PK
+        TEXT nickname PK
+    }
+    group_admins {
+        TEXT grp PK
+        TEXT admin FK
+    }
+    group_requests {
+        TEXT grp PK
+        TEXT nickname PK
+    }
+    reactions {
+        INTEGER msg_id PK
+        TEXT nickname PK
+        TEXT emoji PK
+    }
+    pins {
+        TEXT grp PK "group, *public or @alice|bob"
+        INTEGER msg_id FK
+    }
+    hidden {
+        TEXT nickname PK
+        INTEGER msg_id PK
+    }
+    blocks {
+        TEXT blocker PK
+        TEXT blocked PK
+    }
+    archived {
+        TEXT nickname PK
+        TEXT chat PK "public, @user or #group"
+    }
+
+    users ||--o{ messages : sends
+    users ||--o{ sessions : "logs in with"
+    users ||--o{ group_members : "is member"
+    users ||--o{ group_admins : administers
+    users ||--o{ group_requests : "asks to join"
+    users ||--o{ reactions : reacts
+    users ||--o{ hidden : hides
+    users ||--o{ blocks : blocks
+    users ||--o{ archived : archives
+    messages ||--o{ reactions : has
+    messages ||--o{ pins : "pinned as"
+    messages ||--o{ hidden : "hidden by"
 ```
 
 | Table | Primary key | Purpose |
