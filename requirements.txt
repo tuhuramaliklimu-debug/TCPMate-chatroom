@@ -1,0 +1,2 @@
+websockets>=14
+cryptography>=42   # only for backend/make_cert.py (HTTPS/WSS certificate)
