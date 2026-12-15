@@ -153,22 +153,39 @@ flowchart TB
 
 ### 3.2 Protocol stack
 
-```
- ┌──────────────────────────────────────────────────────────────┐
- │ TCPMate messages: {"type":"chat","text":"hi"}  (JSON)        │  application protocol
- ├──────────────────────────────┬───────────────────────────────┤
- │ WebSocket (ws:// / wss://)   │ HTTP GET (page, /files/<id>)  │  application layer
- │ starts as HTTP "Upgrade",    │                               │
- │ answered "101 Switching"     │                               │
- ├──────────────────────────────┴───────────────────────────────┤
- │ TLS 1.2+ (only when cert.pem + key.pem exist)                │  encryption
- ├──────────────────────────────────────────────────────────────┤
- │ TCP, port 8765: reliable, ordered, full-duplex               │  transport layer
- ├──────────────────────────────────────────────────────────────┤
- │ IP (private LAN addresses, e.g. 192.168.x.x)                 │  network layer
- ├──────────────────────────────────────────────────────────────┤
- │ Wi-Fi / Ethernet                                             │  link layer
- └──────────────────────────────────────────────────────────────┘
+```mermaid
+flowchart TB
+    subgraph L5["Application protocol"]
+        J["TCPMate messages in JSON<br/>{type: chat, text: hi}"]
+    end
+    subgraph L4["Application layer"]
+        WS["WebSocket: ws:// or wss://<br/>starts as HTTP Upgrade,<br/>answered 101 Switching Protocols"]
+        HT["HTTP GET<br/>page files, /files/id"]
+    end
+    subgraph L3["Encryption"]
+        TLS["TLS 1.2 or newer<br/>only when cert.pem and key.pem exist"]
+    end
+    subgraph L2["Transport layer"]
+        TCP["TCP, port 8765<br/>reliable, ordered, full-duplex"]
+    end
+    subgraph L1["Network layer"]
+        IP["IP<br/>private LAN addresses, e.g. 192.168.x.x"]
+    end
+    subgraph L0["Link layer"]
+        LINK["Wi-Fi / Ethernet"]
+    end
+
+    J --> WS
+    WS --> TLS
+    HT --> TLS
+    TLS --> TCP
+    TCP --> IP
+    IP --> LINK
+
+    subgraph RTC["Voice call audio only"]
+        UDP["WebRTC media over UDP<br/>browser to browser"]
+    end
+    UDP -.-> IP
 ```
 
 - **One port, two jobs.** A plain `GET /` returns the page. A `GET` with `Upgrade: websocket`
